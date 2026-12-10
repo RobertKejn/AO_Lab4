@@ -4,9 +4,9 @@ import java.util.List;
 
 class RunResult {
     String log, summary;
-    List<List<Individual>> epochs;
+    List<List<Specimen>> epochs;
 
-    RunResult(String l, String s, List<List<Individual>> e) {
+    RunResult(String l, String s, List<List<Specimen>> e) {
         log = l;
         summary = s;
         epochs = e;

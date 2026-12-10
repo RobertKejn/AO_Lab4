@@ -88,8 +88,8 @@ public class GeneticAlgorithmApp extends JFrame {
         addRow(panel, c, row++, "Количество эпох:", generationsField);
         addRow(panel, c, row++, "Точка скрещивания (бит 1–15):", crossoverPointField);
         addRow(panel, c, row++, "Позиция мутации (бит 0–15):", mutationPointField);
-        addRow(panel, c, row++, "Вероятность кроссовера (0–1):", crossoverProbabilityField);
-        addRow(panel, c, row++, "Вероятность мутации (0–1):", mutationProbabilityField);
+        addRow(panel, c, row++, "Вероятность кроссовера (0.0–1.0):", crossoverProbabilityField);
+        addRow(panel, c, row++, "Вероятность мутации (0.0–1.0):", mutationProbabilityField);
         addRow(panel, c, row++, "Левая граница x:", minXField);
         addRow(panel, c, row++, "Правая граница x:", maxXField);
 
@@ -99,11 +99,8 @@ public class GeneticAlgorithmApp extends JFrame {
         c.insets = new Insets(10, 5, 5, 5);
         runButton.setFont(runButton.getFont().deriveFont(Font.BOLD, 14f));
         panel.add(runButton, c);
-        JLabel note = new JLabel("<html><small>Для функции 1/x правая граница должна быть меньше 0.<br>" +
-                "В вещественном режиме скрещивание арифметическое,<br>мутация гауссова; битовые позиции не используются.</small></html>");
         c.gridy = row + 1;
         c.insets = new Insets(5, 5, 5, 5);
-        panel.add(note, c);
         return panel;
     }
 
@@ -173,27 +170,31 @@ public class GeneticAlgorithmApp extends JFrame {
     }
 
     private RunResult execute(int size, int generations, int crossPoint, int mutationPoint, double pc, double pm, double min, double max, Task task, boolean integer) {
-        List<Individual> population = new ArrayList<>();
-        for (int i = 0; i < size; i++) population.add(randomIndividual(min, max, integer));
-        List<List<Individual>> epochs = new ArrayList<>();
+        List<Specimen> population = new ArrayList<>();
+        for (int i = 0; i < size; i++) {
+            population.add(randomIndividual(min, max, integer));
+        }
+        List<List<Specimen>> epochs = new ArrayList<>();
         StringBuilder log = new StringBuilder();
-        Individual globalBest = null;
+        Specimen globalBest = null;
 
         for (int gen = 0; gen <= generations; gen++) {
             evaluate(population, task);
-            List<Individual> snapshot = copyPopulation(population);
+            List<Specimen> snapshot = copyPopulation(population);
             epochs.add(snapshot);
-            Individual best = bestOf(population);
-            if (globalBest == null || better(best, globalBest, task)) globalBest = clone(best);
+
+            Specimen best = bestOf(population);
+            if (globalBest == null || isBetter(best, globalBest, task)) globalBest = clone(best);
             double avg = population.stream().mapToDouble(a -> a.fitness).average().orElse(0);
             log.append(String.format(Locale.US, "Эпоха %3d | лучший x = % .8f | f(x) = % .8f | средняя приспособленность = % .8f%n", gen, best.x, functionValue(best.x, task), avg));
             if (gen == generations) break;
 
-            List<Individual> next = new ArrayList<>();
-            next.add(clone(best)); // элитизм: лучший генотип переносится без изменений
+            List<Specimen> next = new ArrayList<>();
+            next.add(clone(best));
             while (next.size() < size) {
-                Individual p1 = tournament(population, task), p2 = tournament(population, task);
-                Individual[] children = crossover(p1, p2, pc, crossPoint, min, max, integer);
+                Specimen p1 = tournament(population, task);
+                Specimen p2 = tournament(population, task);
+                Specimen[] children = crossover(p1, p2, pc, crossPoint, min, max, integer);
                 mutate(children[0], pm, mutationPoint, min, max, integer);
                 mutate(children[1], pm, mutationPoint, min, max, integer);
                 next.add(children[0]);
@@ -203,37 +204,33 @@ public class GeneticAlgorithmApp extends JFrame {
         }
         double exact = task == Task.MIN ? 0.0 : task == Task.MAX ? min : 1.5;
         double error = Math.abs(globalBest.x - exact);
-        String objective = task == Task.MIN ? "минимум f(x)" : task == Task.MAX ? "максимум f(x)" : "точка перегиба (минимум |f''(x)|)";
+        String objective = task == Task.MIN ? "минимум f(x)" : task == Task.MAX ? "максимум f(x)" : "точка перегиба f(x)";
         String summary = String.format(Locale.US, "Задача: %s%nКодирование: %s%nНайденное x: %.10f%nЗначение f(x): %.10f%n", objective, integer ? "целочисленное (двоичный код)" : "вещественное", globalBest.x, functionValue(globalBest.x, task));
-        if (task == Task.INFLECTION) summary += String.format(Locale.US, "Проверка: f''(x) = 6(x - 1.5) = %.10f%n", 6 * (globalBest.x - 1.5));
+        if (task == Task.INFLECTION)
+            summary += String.format(Locale.US, "Проверка: f''(x) = 6(x - 1.5) = %.10f%n", 6 * (globalBest.x - 1.5));
         summary += String.format(Locale.US, "Абсолютная погрешность по x: %.10g%nТеоретическое x*: %.10f", error, exact);
         return new RunResult(log.toString(), summary, epochs);
     }
 
-    private Individual randomIndividual(double min, double max, boolean integer) {
+    private Specimen randomIndividual(double min, double max, boolean integer) {
         if (integer) {
             int code = random.nextInt(1 << BITS);
-            return new Individual(decode(code, min, max), code);
+            return new Specimen(decodeBinary(code, min, max), code);
         }
-        return new Individual(min + random.nextDouble() * (max - min), 0);
+        return new Specimen(min + random.nextDouble() * (max - min), 0);
     }
 
-    private double decode(int code, double min, double max) {
+    private double decodeBinary(int code, double min, double max) {
         return min + (code / (double) ((1 << BITS) - 1)) * (max - min);
     }
 
-    private int encode(double x, double min, double max) {
-        double q = (x - min) / (max - min);
-        return (int) Math.round(Math.max(0, Math.min(1, q)) * ((1 << BITS) - 1));
-    }
+    private void evaluate(List<Specimen> p, Task task) {
+        for (Specimen s : p) {
+            double f = functionValue(s.x, task);
 
-    private void evaluate(List<Individual> p, Task task) {
-        for (Individual i : p) {
-            double f = functionValue(i.x, task);
-
-            if (task == Task.MIN) i.fitness = -f;
-            else if (task == Task.MAX) i.fitness = f;
-            else if (task == Task.INFLECTION) i.fitness = -Math.abs(6 * (i.x - 1.5));
+            if (task == Task.MIN) s.fitness = -f;
+            else if (task == Task.MAX) s.fitness = f;
+            else if (task == Task.INFLECTION) s.fitness = -(3 * Math.pow(s.x, 2) - 9 * s.x + 6.75);
         }
     }
 
@@ -243,25 +240,24 @@ public class GeneticAlgorithmApp extends JFrame {
         return Math.pow(x - 1.5, 3) + 3;
     }
 
-    private boolean better(Individual a, Individual b, Task t) {
+    private boolean isBetter(Specimen a, Specimen b, Task t) {
         return a.fitness > b.fitness;
     }
 
-    private Individual bestOf(List<Individual> p) {
-        Individual b = p.get(0);
-        for (Individual i : p) if (i.fitness > b.fitness) b = i;
+    private Specimen bestOf(List<Specimen> p) {
+        Specimen b = p.get(0);
+        for (Specimen i : p) if (i.fitness > b.fitness) b = i;
         return b;
     }
 
-    private Individual tournament(List<Individual> p, Task task) {
-        Individual a = p.get(random.nextInt(p.size()));
-        Individual b = p.get(random.nextInt(p.size()));
+    private Specimen tournament(List<Specimen> p, Task task) {
+        Specimen a = p.get(random.nextInt(p.size()));
+        Specimen b = p.get(random.nextInt(p.size()));
         return clone(a.fitness > b.fitness ? a : b);
     }
 
-    private Individual[] crossover(Individual a, Individual b, double pc, int point,
-                                   double min, double max, boolean integer) {
-        Individual c1 = clone(a), c2 = clone(b);
+    private Specimen[] crossover(Specimen a, Specimen b, double pc, int point, double min, double max, boolean integer) {
+        Specimen c1 = clone(a), c2 = clone(b);
         if (random.nextDouble() < pc) {
             if (integer) {
                 int leftMask = (1 << point) - 1;
@@ -270,47 +266,47 @@ public class GeneticAlgorithmApp extends JFrame {
                 int v2 = (b.code & leftMask) | (a.code & rightMask);
                 c1.code = v1;
                 c2.code = v2;
-                c1.x = decode(v1, min, max);
-                c2.x = decode(v2, min, max);
+                c1.x = decodeBinary(v1, min, max);
+                c2.x = decodeBinary(v2, min, max);
             } else {
                 double alpha = random.nextDouble();
-                c1.x = clamp(alpha * a.x + (1 - alpha) * b.x, min, max);
-                c2.x = clamp(alpha * b.x + (1 - alpha) * a.x, min, max);
+                c1.x = constrain(alpha * a.x + (1 - alpha) * b.x, min, max);
+                c2.x = constrain(alpha * b.x + (1 - alpha) * a.x, min, max);
             }
         }
-        return new Individual[]{c1, c2};
+        return new Specimen[]{c1, c2};
     }
 
-    private void mutate(Individual i, double pm, int point, double min, double max, boolean integer) {
+    private void mutate(Specimen i, double pm, int point, double min, double max, boolean integer) {
         if (random.nextDouble() < pm) {
             if (integer) {
                 i.code ^= (1 << point);
-                i.x = decode(i.code, min, max);
+                i.x = decodeBinary(i.code, min, max);
             } else {
                 double sigma = (max - min) * 0.1;
-                i.x = clamp(i.x + random.nextGaussian() * sigma, min, max);
+                i.x = constrain(i.x + random.nextDouble() * sigma, min, max);
             }
         }
     }
 
-    private double clamp(double x, double min, double max) {
+    private double constrain(double x, double min, double max) {
         return Math.max(min, Math.min(max, x));
     }
 
-    private Individual clone(Individual i) {
-        Individual c = new Individual(i.x, i.code);
+    private Specimen clone(Specimen i) {
+        Specimen c = new Specimen(i.x, i.code);
         c.fitness = i.fitness;
         return c;
     }
 
-    private List<Individual> copyPopulation(List<Individual> p) {
-        List<Individual> out = new ArrayList<>();
-        for (Individual i : p) out.add(clone(i));
+    private List<Specimen> copyPopulation(List<Specimen> p) {
+        List<Specimen> out = new ArrayList<>();
+        for (Specimen i : p) out.add(clone(i));
         return out;
     }
 
     private static class PlotPanel extends JPanel {
-        private List<List<Individual>> epochs = new ArrayList<>();
+        private List<List<Specimen>> epochs = new ArrayList<>();
         private double min, max;
         private Task task = Task.MIN;
 
@@ -318,7 +314,7 @@ public class GeneticAlgorithmApp extends JFrame {
             setBackground(Color.WHITE);
         }
 
-        void setData(List<List<Individual>> e, double a, double b, Task t) {
+        void setData(List<List<Specimen>> e, double a, double b, Task t) {
             epochs = e;
             min = a;
             max = b;
@@ -337,8 +333,8 @@ public class GeneticAlgorithmApp extends JFrame {
                 return;
             }
             double yMin = Double.POSITIVE_INFINITY, yMax = Double.NEGATIVE_INFINITY;
-            for (List<Individual> ep : epochs)
-                for (Individual p : ep) {
+            for (List<Specimen> ep : epochs)
+                for (Specimen p : ep) {
                     double y = value(p.x);
                     if (Double.isFinite(y)) {
                         yMin = Math.min(yMin, y);
@@ -374,14 +370,17 @@ public class GeneticAlgorithmApp extends JFrame {
             g2.drawString(String.format(Locale.US, "%.3g", max), left + w - 25, top + h + 18);
             int count = epochs.size();
             for (int e = 0; e < count; e++) {
-                Color color = Color.getHSBColor((e / (float) Math.max(1, count)) * 0.88f, 0.88f, 0.78f);
+                int maxBrightness = 200;
+                int brightness = maxBrightness - (int) (e / (double) count * maxBrightness);
+                System.out.println(brightness);
+                brightness = Math.max(0, Math.min(255, brightness));
+                Color color = new Color(brightness, brightness, brightness);
                 g2.setColor(color);
-                for (Individual p : epochs.get(e)) {
+                for (Specimen p : epochs.get(e)) {
                     double y = value(p.x);
                     if (!Double.isFinite(y)) continue;
                     int px = left + (int) Math.round((p.x - min) / (max - min) * w);
                     int py = top + h - (int) Math.round((y - yMin) / (yMax - yMin) * h);
-                    // Один пиксель на особь.
                     g2.fillRect(px, py, 5, 5);
                 }
             }
